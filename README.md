@@ -9,6 +9,12 @@
   <strong>NTFS <code>$MFT</code> 极速直读 + 扁平 Arena 内存结构 + 严格虚拟化 GPU 界面</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/lns567/fasttree/actions/workflows/ci.yml"><img src="https://github.com/lns567/fasttree/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/lns567/fasttree/releases/latest"><img src="https://img.shields.io/github/v/release/lns567/fasttree?label=release" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
+</p>
+
 ---
 
 ## 核心特性
@@ -60,6 +66,18 @@ examples/
 
 ---
 
+## 直接下载（推荐）
+
+前往 [Releases 页面](https://github.com/lns567/fasttree/releases/latest) 下载最新版本（Windows 10/11 x64，绿色免安装）：
+
+- **`FastTree-vX.Y.Z-windows-x86_64.exe`**：单文件直接运行
+- **`FastTree-vX.Y.Z-windows-x86_64.zip`**：便携压缩包（含 EXE、README、LICENSE）
+- **`SHA256SUMS.txt`**：文件完整性校验哈希
+
+> 建议启动后点击右上角 **「以管理员重启 (启用 MFT)」**，即可在任意 NTFS 盘根或子目录享受 `$MFT` 极速直读。
+
+---
+
 ## 构建与运行
 
 ### 环境要求
@@ -78,6 +96,17 @@ cargo build --release --bin fasttree
 
 # 运行命令行扫描基准测试
 cargo run --release --example bench -- "C:\path\to\folder"
+```
+
+### 自动化发版（GitHub Actions）
+
+仓库已内置 [CI Workflow](.github/workflows/ci.yml) 与 [Release Workflow](.github/workflows/release.yml)：
+- 推送或 PR 到 `main` 分支时，自动在 `windows-latest` 执行单元测试与 Release 构建验证。
+- 推送 `v*` 标签即可自动测试、编译（含内嵌应用图标）、打包 EXE/ZIP、生成 `SHA256SUMS.txt` 并发布 GitHub Release：
+
+```bash
+git tag -a v0.1.1 -m "FastTree v0.1.1"
+git push origin v0.1.1
 ```
 
 ---

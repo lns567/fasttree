@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0). Leave empty to use Cargo.toml version."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $inputTag = "${{ inputs.tag }}".Trim()
+          if ($inputTag -ne "") {
+            $tag = $inputTag
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            $cargo = Get-Content Cargo.toml -Raw
+            if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') {
+              $tag = "v$($Matches[1])"
+            } else {
+              throw "Cannot determine version from Cargo.toml"
+            }
+          }
+          Write-Output "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release tag: $tag"
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release --bin fasttree
+
+      - name: Verify embedded icon and package artifacts
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $exe = "target\release\fasttree.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Release binary not found: $exe"
+          }
+
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $exe).Path)
+          if ($null -eq $icon) {
+            throw "Failed to extract embedded icon from $exe"
+          }
+          Write-Host "Embedded icon verified: $($icon.Width)x$($icon.Height)"
+          $icon.Dispose()
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $exeName = "FastTree-$tag-windows-x86_64.exe"
+          $zipName = "FastTree-$tag-windows-x86_64.zip"
+          $exeDest = Join-Path "dist" $exeName
+          $zipDest = Join-Path "dist" $zipName
+
+          Copy-Item $exe $exeDest -Force
+
+          $stage = "dist_stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $exe (Join-Path $stage "fasttree.exe")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipDest -Force
+          Remove-Item $stage -Recurse -Force
+
+          $hashExe = (Get-FileHash $exeDest -Algorithm SHA256).Hash.ToLower()
+          $hashZip = (Get-FileHash $zipDest -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$hashExe  $exeName"
+            "$hashZip  $zipName"
+          ) | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ASCII
+
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+
+          $notes = @'
+          ### FastTree __TAG__ — Windows x64 发行版
+
+          - 单文件绿色免安装：下载 `FastTree-__TAG__-windows-x86_64.exe` 即可双击运行（或下载 `.zip` 便携包）。
+          - 极速扫描建议：打开后点击右上角 **「以管理员重启 (启用 MFT)」**，扫描 NTFS 盘根或任意子文件夹均可直读 `$MFT` 主文件表。
+          - 完整性校验：可对照 `SHA256SUMS.txt` 核验文件哈希。
+          '@ -replace '__TAG__', $tag
+
+          $exists = $false
+          gh release view $tag --repo "${{ github.repository }}" 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+
+          if ($exists) {
+            Write-Host "Release $tag already exists, uploading/overwriting assets..."
+            gh release upload $tag @files --clobber --repo "${{ github.repository }}"
+          } else {
+            $notesFile = "dist_notes.md"
+            $notes | Set-Content -Path $notesFile -Encoding UTF8
+            gh release create $tag @files --title "FastTree $tag" --notes-file $notesFile --generate-notes --repo "${{ github.repository }}"
+            Remove-Item $notesFile -Force -ErrorAction SilentlyContinue
+          }
